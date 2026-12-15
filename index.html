@@ -12,234 +12,176 @@
   <script>
     tailwind.config = {
       darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            slate: { 950: '#090d16' }
-          }
-        }
-      }
-    }
+      theme: { extend: { colors: { slate: { 950: '#090d16' } } } }
+    };
   </script>
   <style>
     * { -webkit-tap-highlight-color: transparent; }
     body {
       background-color: #090d16;
       color: #f1f5f9;
-      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
       padding-top: env(safe-area-inset-top);
       padding-bottom: env(safe-area-inset-bottom);
       overscroll-behavior-y: none;
     }
     input, select, textarea { font-size: 16px !important; }
-    .no-scrollbar::-webkit-scrollbar { display: none; }
-    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
 </head>
-<body class="min-h-screen bg-slate-950 text-slate-100 selection:bg-amber-500 selection:text-slate-950">
-  <div id="app" class="max-w-md mx-auto min-h-screen flex flex-col pb-24"></div>
+<body class="min-h-screen bg-slate-950 text-slate-100">
+  <div id="app" class="max-w-md mx-auto min-h-screen flex flex-col pb-20"></div>
 
   <script>
-    // --- 初期データ ---
-    const getTodayKey = () => {
-      const now = new Date();
-      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const getToday = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     };
 
-    const INITIAL_TASKS = [
-      { id: 't1', title: 'ホットペッパーの新規クーポン文面を科学的アプローチ版に差し替える', category: 'clinic', reminderTime: '', completed: false },
-      { id: 't2', title: '一人客2人にGoogle口コミをお願いする（＋新コースのテスト説明）', category: 'clinic', reminderTime: '', completed: false },
-      { id: 't3', title: '経営・マーケティングのインプット勉強（30分）', category: 'study', reminderTime: '', completed: false }
+    const INIT_TASKS = [
+      { id: '1', title: 'ホットペッパーの新規クーポン文面を科学的アプローチ版に差し替える', cat: '整骨院・集客', done: false },
+      { id: '2', title: '一人客2人にGoogle口コミをお願いする（＋新コースのテスト説明）', cat: '整骨院・集客', done: false },
+      { id: '3', title: '経営・マーケティングのインプット勉強（30分）', cat: '勉強・自己投資', done: false }
     ];
 
-    const INITIAL_HABITS = [
-      { id: 'h1', name: '勉強・インプット（30分以上）', streak: 1, completedDates: [] },
-      { id: 'h2', name: '新提案コース・集客アクション', streak: 1, completedDates: [] },
-      { id: 'h3', name: '筋トレ・調整', streak: 1, completedDates: [] }
+    const INIT_HABITS = [
+      { id: 'h1', name: '勉強・インプット（30分以上）', streak: 1, dates: [] },
+      { id: 'h2', name: '新提案コース・集客アクション', streak: 1, dates: [] },
+      { id: 'h3', name: '筋トレ・調整', streak: 1, dates: [] }
     ];
 
-    const CATEGORIES = {
-      clinic: { label: '整骨院・集客', badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
-      study: { label: '勉強・自己投資', badge: 'bg-sky-500/15 text-sky-400 border-sky-500/30' },
-      business: { label: '新規事業・仕組み化', badge: 'bg-amber-500/15 text-amber-400 border-amber-500/30' }
+    let S = {
+      tab: 'all',
+      tasks: JSON.parse(localStorage.getItem('taito_tasks') || 'null') || INIT_TASKS,
+      memos: JSON.parse(localStorage.getItem('taito_memos') || '[]'),
+      habits: JSON.parse(localStorage.getItem('taito_habits') || 'null') || INIT_HABITS,
+      study: JSON.parse(localStorage.getItem('taito_study') || '{}'),
+      sec: 25 * 60,
+      preset: 25,
+      running: false,
+      msg: ''
     };
 
-    // --- 状態管理 ---
-    let state = {
-      tab: 'all', // all | tasks | memo | growth
-      tasks: JSON.parse(localStorage.getItem('taito_v2_tasks') || 'null') || INITIAL_TASKS,
-      memos: JSON.parse(localStorage.getItem('taito_v2_memos') || '[]'),
-      habits: JSON.parse(localStorage.getItem('taito_v2_habits') || 'null') || INITIAL_HABITS,
-      studyByDate: JSON.parse(localStorage.getItem('taito_v2_study') || '{}'),
-      timerSec: 25 * 60,
-      timerPreset: 25,
-      timerRunning: false,
-      copiedReport: false,
-      banner: null
+    let timerId = null;
+
+    const save = () => {
+      localStorage.setItem('taito_tasks', JSON.stringify(S.tasks));
+      localStorage.setItem('taito_memos', JSON.stringify(S.memos));
+      localStorage.setItem('taito_habits', JSON.stringify(S.habits));
+      localStorage.setItem('taito_study', JSON.stringify(S.study));
     };
 
-    let timerInterval = null;
-
-    const saveState = () => {
-      localStorage.setItem('taito_v2_tasks', JSON.stringify(state.tasks));
-      localStorage.setItem('taito_v2_memos', JSON.stringify(state.memos));
-      localStorage.setItem('taito_v2_habits', JSON.stringify(state.habits));
-      localStorage.setItem('taito_v2_study', JSON.stringify(state.studyByDate));
-    };
-
-    const showBanner = (title, msg) => {
-      state.banner = { title, msg };
+    const notify = (m) => {
+      S.msg = m;
       render();
-      setTimeout(() => { state.banner = null; render(); }, 4500);
+      setTimeout(() => { S.msg = ''; render(); }, 3000);
     };
 
-    const playBeep = () => {
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, ctx.currentTime);
-        osc.frequency.setValueAtTime(1108.73, ctx.currentTime + 0.12);
-        gain.gain.setValueAtTime(0.15, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.45);
-      } catch (e) {}
-    };
+    const esc = (v) => String(v).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
-    // --- アクション ---
-    window.setTab = (tab) => { state.tab = tab; render(); };
+    window.setTab = (t) => { S.tab = t; render(); };
 
     window.addTask = (e) => {
       e.preventDefault();
-      const titleEl = document.getElementById('task-title');
-      const catEl = document.getElementById('task-cat');
-      const timeEl = document.getElementById('task-time');
-      const title = titleEl.value.trim();
-      if (!title) return;
-      state.tasks.unshift({
-        id: 't-' + Date.now(),
-        title,
-        category: catEl.value,
-        reminderTime: timeEl.value,
-        completed: false,
-        notified: false
-      });
-      titleEl.value = '';
-      timeEl.value = '';
-      saveState();
+      const inp = document.getElementById('t-inp');
+      const cat = document.getElementById('t-cat');
+      if (!inp.value.trim()) return;
+      S.tasks.unshift({ id: String(Date.now()), title: inp.value.trim(), cat: cat.value, done: false });
+      inp.value = '';
+      save();
       render();
     };
 
     window.toggleTask = (id) => {
-      state.tasks = state.tasks.map(t => t.id === id ? { ...t, completed: !t.completed } : t);
-      saveState();
+      S.tasks = S.tasks.map(t => t.id === id ? { ...t, done: !t.done } : t);
+      save();
       render();
     };
 
-    window.deleteTask = (id) => {
-      state.tasks = state.tasks.filter(t => t.id !== id);
-      saveState();
+    window.delTask = (id) => {
+      S.tasks = S.tasks.filter(t => t.id !== id);
+      save();
       render();
     };
 
     window.addMemo = (e) => {
       e.preventDefault();
-      const memoEl = document.getElementById('memo-input');
-      const text = memoEl.value.trim();
-      if (!text) return;
+      const inp = document.getElementById('m-inp');
+      if (!inp.value.trim()) return;
       const now = new Date();
-      const ts = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      state.memos.unshift({ id: 'm-' + Date.now(), text, ts });
-      memoEl.value = '';
-      saveState();
+      const time = `${now.getMonth()+1}/${now.getDate()} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+      S.memos.unshift({ id: String(Date.now()), text: inp.value.trim(), time });
+      inp.value = '';
+      save();
       render();
     };
 
-    window.promoteMemo = (id) => {
-      const memo = state.memos.find(m => m.id === id);
-      if (!memo) return;
-      state.tasks.unshift({ id: 't-' + Date.now(), title: memo.text, category: 'business', reminderTime: '', completed: false });
-      state.memos = state.memos.filter(m => m.id !== id);
-      saveState();
-      showBanner('タスクへ昇格！', `「${memo.text}」を今日の最重要タスクに追加したぞ。`);
+    window.toTask = (id) => {
+      const m = S.memos.find(x => x.id === id);
+      if (!m) return;
+      S.tasks.unshift({ id: String(Date.now()), title: m.text, cat: '新規事業・仕組み化', done: false });
+      S.memos = S.memos.filter(x => x.id !== id);
+      save();
+      notify('タスクに追加したぞ！');
     };
 
-    window.deleteMemo = (id) => {
-      state.memos = state.memos.filter(m => m.id !== id);
-      saveState();
+    window.delMemo = (id) => {
+      S.memos = S.memos.filter(x => x.id !== id);
+      save();
       render();
     };
 
     window.toggleHabit = (id) => {
-      const today = getTodayKey();
-      state.habits = state.habits.map(h => {
+      const today = getToday();
+      S.habits = S.habits.map(h => {
         if (h.id !== id) return h;
-        const done = h.completedDates.includes(today);
-        const dates = done ? h.completedDates.filter(d => d !== today) : [...h.completedDates, today];
-        const streak = done ? Math.max(0, h.streak - 1) : h.streak + 1;
-        return { ...h, completedDates: dates, streak };
+        const has = h.dates.includes(today);
+        return {
+          ...h,
+          dates: has ? h.dates.filter(d => d !== today) : [...h.dates, today],
+          streak: has ? Math.max(0, h.streak - 1) : h.streak + 1
+        };
       });
-      saveState();
+      save();
       render();
     };
 
-    window.addHabit = (e) => {
-      e.preventDefault();
-      const el = document.getElementById('habit-input');
-      const name = el.value.trim();
-      if (!name) return;
-      state.habits.push({ id: 'h-' + Date.now(), name, streak: 0, completedDates: [] });
-      el.value = '';
-      saveState();
-      render();
-    };
-
-    window.addStudyMin = (min) => {
-      const today = getTodayKey();
-      state.studyByDate[today] = (state.studyByDate[today] || 0) + min;
-      saveState();
+    window.addStudy = (min) => {
+      const today = getToday();
+      S.study[today] = (S.study[today] || 0) + min;
+      save();
       render();
     };
 
     window.setPreset = (min) => {
-      state.timerRunning = false;
-      clearInterval(timerInterval);
-      state.timerPreset = min;
-      state.timerSec = min * 60;
+      S.running = false;
+      clearInterval(timerId);
+      S.preset = min;
+      S.sec = min * 60;
       render();
     };
 
     window.toggleTimer = () => {
-      if (state.timerRunning) {
-        state.timerRunning = false;
-        clearInterval(timerInterval);
+      if (S.running) {
+        S.running = false;
+        clearInterval(timerId);
         render();
       } else {
-        state.timerRunning = true;
+        S.running = true;
         render();
-        timerInterval = setInterval(() => {
-          if (state.timerSec <= 1) {
-            clearInterval(timerInterval);
-            state.timerRunning = false;
-            state.timerSec = state.timerPreset * 60;
-            const today = getTodayKey();
-            state.studyByDate[today] = (state.studyByDate[today] || 0) + state.timerPreset;
-            saveState();
-            playBeep();
-            showBanner(`集中完了（+${state.timerPreset}分）`, 'ナイス集中！脳を少し休めて次へ進もう。');
+        timerId = setInterval(() => {
+          if (S.sec <= 1) {
+            clearInterval(timerId);
+            S.running = false;
+            S.sec = S.preset * 60;
+            const today = getToday();
+            S.study[today] = (S.study[today] || 0) + S.preset;
+            save();
+            notify(`集中完了（+${S.preset}分）！`);
           } else {
-            state.timerSec -= 1;
-            const disp = document.getElementById('timer-display');
-            if (disp) {
-              const m = String(Math.floor(state.timerSec / 60)).padStart(2, '0');
-              const s = String(state.timerSec % 60).padStart(2, '0');
-              disp.textContent = `${m}:${s}`;
+            S.sec -= 1;
+            const el = document.getElementById('t-disp');
+            if (el) {
+              el.textContent = `${String(Math.floor(S.sec/60)).padStart(2,'0')}:${String(S.sec%60).padStart(2,'0')}`;
             } else {
               render();
             }
@@ -248,189 +190,107 @@
       }
     };
 
-    window.resetTimer = () => {
-      state.timerRunning = false;
-      clearInterval(timerInterval);
-      state.timerSec = state.timerPreset * 60;
-      render();
-    };
-
     window.copyReport = () => {
-      const today = getTodayKey();
-      const doneList = state.tasks.filter(t => t.completed).map(t => `・[完了] ${t.title}`).join('\n') || '・なし';
-      const todoList = state.tasks.filter(t => !t.completed).map(t => `・[未完了] ${t.title}`).join('\n') || '・なし';
-      const studyMin = state.studyByDate[today] || 0;
-      const habitList = state.habits.map(h => `・${h.name}：${h.completedDates.includes(today) ? '達成済' : '未達成'}（連続${h.streak}日）`).join('\n');
-      const memoList = state.memos.slice(0, 5).map(m => `・${m.text}`).join('\n') || '・なし';
-
-      const text = `【TAITO COCKPIT 行動レポート：${today}】\n■ 完了タスク\n${doneList}\n■ 未完了タスク\n${todoList}\n■ 本日の勉強・集中時間：${studyMin}分\n■ 習慣トラッカー\n${habitList}\n■ クイックメモ\n${memoList}\n\nジェイス、このデータをもとに俺の今日の業務効率とボトルネックを分析してくれ！`;
-
-      navigator.clipboard.writeText(text);
-      state.copiedReport = true;
-      showBanner('レポートをコピーしたぞ！', 'そのままジェイスとのチャットに貼り付けて送信してくれ！');
-      setTimeout(() => { state.copiedReport = false; render(); }, 2500);
+      const today = getToday();
+      const done = S.tasks.filter(t => t.done).map(t => `・[完了] ${t.title}`).join('\n') || '・なし';
+      const todo = S.tasks.filter(t => !t.done).map(t => `・[未完了] ${t.title}`).join('\n') || '・なし';
+      const mins = S.study[today] || 0;
+      const habs = S.habits.map(h => `・${h.name}：${h.dates.includes(today)?'達成':'未'}（${h.streak}日）`).join('\n');
+      const txt = `【TAITO COCKPIT レポート：${today}】\n■完了\n${done}\n■未完了\n${todo}\n■勉強・集中：${mins}分\n■習慣\n${habs}\n\nジェイス、今日の行動効率を分析してくれ！`;
+      navigator.clipboard.writeText(txt);
+      notify('ジェイス分析用レポートをコピーしたぞ！');
     };
 
-    // リマインダー監視
-    setInterval(() => {
-      const now = new Date();
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      let triggered = null;
-      state.tasks = state.tasks.map(t => {
-        if (!t.completed && t.reminderTime === hhmm && !t.notified) {
-          triggered = t;
-          return { ...t, notified: true };
-        }
-        return t;
-      });
-      if (triggered) {
-        saveState();
-        playBeep();
-        showBanner('リマインダー時刻だ！', triggered.title);
-      }
-    }, 10000);
-
-    const escapeHtml = (str) => String(str).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
-
-    // --- 描画 ---
     function render() {
-      const today = getTodayKey();
-      const completedCount = state.tasks.filter(t => t.completed).length;
-      const totalCount = state.tasks.length;
-      const rate = totalCount === 0 ? 0 : Math.round((completedCount / totalCount) * 100);
-      const studyMin = state.studyByDate[today] || 0;
-      const m = String(Math.floor(state.timerSec / 60)).padStart(2, '0');
-      const s = String(state.timerSec % 60).padStart(2, '0');
+      const today = getToday();
+      const doneCnt = S.tasks.filter(t => t.done).length;
+      const totCnt = S.tasks.length;
+      const rate = totCnt ? Math.round((doneCnt / totCnt) * 100) : 0;
+      const mins = S.study[today] || 0;
+      const mm = String(Math.floor(S.sec / 60)).padStart(2, '0');
+      const ss = String(S.sec % 60).padStart(2, '0');
 
-      const app = document.getElementById('app');
-      app.innerHTML = `
-        <!-- ヘッダー -->
-        <header class="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80 px-4 py-3 flex items-center justify-between">
+      document.getElementById('app').innerHTML = `
+        <header class="sticky top-0 z-20 bg-slate-950/95 border-b border-slate-800 px-4 py-3 flex items-center justify-between">
           <div>
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-              <h1 class="font-bold tracking-wider text-sm text-white">TAITO COCKPIT</h1>
-            </div>
-            <p class="text-[11px] text-slate-400 mt-0.5">${today}｜年商1億・業務簡素化</p>
+            <div class="font-bold text-sm text-amber-400">TAITO COCKPIT</div>
+            <div class="text-[11px] text-slate-400">${today}｜年商1億・業務簡素化</div>
           </div>
-          <button onclick="copyReport()" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${state.copiedReport ? 'bg-emerald-500 text-slate-950' : 'bg-amber-500 text-slate-950 active:scale-95'}">
-            <span>${state.copiedReport ? '✓ コピー済' : '📋 ジェイス分析出力'}</span>
-          </button>
+          <button onclick="copyReport()" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-xs">📋 分析出力</button>
         </header>
 
-        ${state.banner ? `
-          <div class="mx-4 mt-3 p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs shadow-lg">
-            <div class="font-bold text-amber-400">${escapeHtml(state.banner.title)}</div>
-            <div class="mt-0.5">${escapeHtml(state.banner.msg)}</div>
-          </div>
-        ` : ''}
+        ${S.msg ? `<div class="mx-4 mt-3 p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold">${esc(S.msg)}</div>` : ''}
 
-        <!-- サマリーカード -->
         <section class="px-4 pt-3 grid grid-cols-2 gap-2.5">
-          <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
             <div class="text-[11px] text-slate-400">今日の最重要タスク</div>
             <div class="mt-1 flex items-baseline justify-between">
-              <span class="text-xl font-bold text-white">${completedCount}<span class="text-xs text-slate-400 font-normal"> / ${totalCount}</span></span>
-              <span class="text-xs font-semibold text-amber-400">${rate}%</span>
-            </div>
-            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-2 overflow-hidden">
-              <div class="h-full bg-amber-400 transition-all duration-300" style="width: ${rate}%"></div>
+              <span class="text-xl font-bold">${doneCnt}/${totCnt}</span>
+              <span class="text-xs font-bold text-amber-400">${rate}%</span>
             </div>
           </div>
-          <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3">
-            <div class="text-[11px] text-slate-400">今日の勉強・集中累計</div>
-            <div class="mt-1 flex items-baseline justify-between">
-              <span class="text-xl font-bold text-sky-400">${studyMin}<span class="text-xs text-slate-400 font-normal ml-0.5">分</span></span>
-              <button onclick="addStudyMin(15)" class="text-[11px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 active:scale-95">+15分</button>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
+            <div class="text-[11px] text-slate-400">今日の勉強・集中</div>
+            <div class="mt-1 flex items-center justify-between">
+              <span class="text-xl font-bold text-sky-400">${mins}分</span>
+              <button onclick="addStudy(15)" class="text-[11px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">+15分</button>
             </div>
-            <div class="text-[10px] text-slate-500 mt-2">タイマー完了で自動加算</div>
           </div>
         </section>
 
-        <!-- タブ切替 -->
-        <nav class="px-4 pt-3 flex gap-1.5 overflow-x-auto no-scrollbar">
-          ${[
-            ['all', 'すべて'],
-            ['tasks', '最重要タスク'],
-            ['memo', '3秒メモ'],
-            ['growth', '集中・習慣']
-          ].map(([key, label]) => `
-            <button onclick="setTab('${key}')" class="px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition ${state.tab === key ? 'bg-white text-slate-950 font-bold' : 'bg-slate-900 text-slate-400 border border-slate-800'}">
-              ${label}
-            </button>
+        <nav class="px-4 pt-3 flex gap-1.5">
+          ${[['all','すべて'],['tasks','タスク'],['memo','3秒メモ'],['growth','集中・習慣']].map(([k,l]) => `
+            <button onclick="setTab('${k}')" class="px-3 py-1.5 rounded-full text-xs ${S.tab===k ? 'bg-white text-slate-950 font-bold' : 'bg-slate-900 text-slate-400 border border-slate-800'}">${l}</button>
           `).join('')}
         </nav>
 
-        <main class="px-4 pt-3 space-y-4 flex-1">
-          <!-- 最重要タスク -->
-          ${(state.tab === 'all' || state.tab === 'tasks') ? `
-            <section class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5">
-              <div class="flex items-center justify-between mb-2.5">
-                <h2 class="text-xs font-bold uppercase tracking-wider text-amber-400">🎯 未来を変える最重要タスク</h2>
-                <span class="text-[10px] text-slate-400">日常ルーティンは書かない</span>
-              </div>
-
+        <main class="px-4 pt-3 space-y-4">
+          ${(S.tab==='all' || S.tab==='tasks') ? `
+            <section class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+              <div class="text-xs font-bold text-amber-400 mb-2">🎯 最重要タスク</div>
               <form onsubmit="addTask(event)" class="space-y-2 mb-3">
-                <input id="task-title" type="text" placeholder="今日やる最重要アクションを入力..." class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500" />
+                <input id="t-inp" type="text" placeholder="今日やる最重要アクション..." class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white" />
                 <div class="flex gap-2">
-                  <select id="task-cat" class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200">
-                    <option value="clinic">整骨院・集客</option>
-                    <option value="study">勉強・自己投資</option>
-                    <option value="business">新規事業・仕組み化</option>
+                  <select id="t-cat" class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-2 py-1.5 text-xs text-slate-200">
+                    <option>整骨院・集客</option>
+                    <option>勉強・自己投資</option>
+                    <option>新規事業・仕組み化</option>
                   </select>
-                  <input id="task-time" type="time" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200" />
-                  <button type="submit" class="px-4 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs active:scale-95">追加</button>
+                  <button type="submit" class="px-4 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">追加</button>
                 </div>
               </form>
-
               <div class="space-y-2">
-                ${state.tasks.length === 0 ? '<p class="text-xs text-slate-500 text-center py-3">タスクなし。上の欄から追加しよう。</p>' : ''}
-                ${state.tasks.map(t => {
-                  const cat = CATEGORIES[t.category] || CATEGORIES.clinic;
-                  return `
-                    <div class="flex items-start gap-2.5 p-2.5 rounded-xl border transition ${t.completed ? 'bg-slate-950/40 border-slate-800/50 opacity-60' : 'bg-slate-950 border-slate-800'}">
-                      <button onclick="toggleTask('${t.id}')" class="mt-0.5 w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${t.completed ? 'bg-emerald-500 border-emerald-500 text-slate-950 font-bold' : 'border-slate-600'}">
-                        ${t.completed ? '✓' : ''}
-                      </button>
-                      <div class="flex-1 min-w-0" onclick="toggleTask('${t.id}')">
-                        <div class="text-sm leading-snug ${t.completed ? 'line-through text-slate-500' : 'text-slate-100'}">${escapeHtml(t.title)}</div>
-                        <div class="flex items-center gap-2 mt-1.5">
-                          <span class="text-[10px] px-2 py-0.5 rounded border ${cat.badge}">${cat.label}</span>
-                          ${t.reminderTime ? `<span class="text-[10px] text-amber-400">⏰ ${t.reminderTime}</span>` : ''}
-                        </div>
-                      </div>
-                      <button onclick="deleteTask('${t.id}')" class="text-slate-600 hover:text-rose-400 text-xs px-1">✕</button>
+                ${S.tasks.map(t => `
+                  <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-2.5 ${t.done?'opacity-55':''}">
+                    <button onclick="toggleTask('${t.id}')" class="mt-0.5 w-5 h-5 rounded-full border flex items-center justify-center text-xs ${t.done?'bg-emerald-500 border-emerald-500 text-slate-950 font-bold':'border-slate-600'}">${t.done?'✓':''}</button>
+                    <div class="flex-1" onclick="toggleTask('${t.id}')">
+                      <div class="text-sm ${t.done?'line-through text-slate-500':'text-slate-100'}">${esc(t.title)}</div>
+                      <div class="text-[10px] text-amber-400 mt-1">${esc(t.cat)}</div>
                     </div>
-                  `;
-                }).join('')}
+                    <button onclick="delTask('${t.id}')" class="text-slate-600 text-xs px-1">✕</button>
+                  </div>
+                `).join('')}
               </div>
             </section>
           ` : ''}
 
-          <!-- 3秒クイックメモ -->
-          ${(state.tab === 'all' || state.tab === 'memo') ? `
-            <section class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5">
-              <div class="flex items-center justify-between mb-2.5">
-                <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">⚡ 3秒クイックメモ</h2>
-                <span class="text-[10px] text-slate-400">思いついたら即放り込む</span>
-              </div>
-
+          ${(S.tab==='all' || S.tab==='memo') ? `
+            <section class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+              <div class="text-xs font-bold text-emerald-400 mb-2">⚡ 3秒クイックメモ</div>
               <form onsubmit="addMemo(event)" class="flex gap-2 mb-3">
-                <input id="memo-input" type="text" placeholder="アイデア・気づきを3秒でメモ..." class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
-                <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs active:scale-95">保存</button>
+                <input id="m-inp" type="text" placeholder="思いついたら即メモ..." class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white" />
+                <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs">保存</button>
               </form>
-
               <div class="space-y-2">
-                ${state.memos.length === 0 ? '<p class="text-xs text-slate-500 text-center py-2">メモはまだ空だ。脳のメモリをここに逃がそう。</p>' : ''}
-                ${state.memos.map(memo => `
+                ${S.memos.map(m => `
                   <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
-                    <div class="min-w-0 flex-1">
-                      <div class="text-sm text-slate-200 break-words">${escapeHtml(memo.text)}</div>
-                      <div class="text-[10px] text-slate-500 mt-0.5">${memo.ts}</div>
+                    <div>
+                      <div class="text-sm text-slate-200">${esc(m.text)}</div>
+                      <div class="text-[10px] text-slate-500">${esc(m.time)}</div>
                     </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <button onclick="promoteMemo('${memo.id}')" class="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold">↑タスク化</button>
-                      <button onclick="deleteMemo('${memo.id}')" class="text-slate-600 hover:text-rose-400 text-xs px-1">✕</button>
+                    <div class="flex gap-1">
+                      <button onclick="toTask('${m.id}')" class="px-2 py-1 rounded bg-amber-500/20 text-amber-300 text-[10px]">↑タスク</button>
+                      <button onclick="delMemo('${m.id}')" class="text-slate-600 text-xs px-1">✕</button>
                     </div>
                   </div>
                 `).join('')}
@@ -438,5 +298,37 @@
             </section>
           ` : ''}
 
-          <!-- 集中タイマー＆習慣トラッカー -->
-          ${(state.tab === 'all' || state.tab === 
+          ${(S.tab==='all' || S.tab==='growth') ? `
+            <section class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-bold text-sky-400">🔥 集中タイマー</span>
+                <div class="flex gap-1">
+                  ${[15,25,50].map(p => `<button onclick="setPreset(${p})" class="px-2 py-0.5 rounded text-[10px] ${S.preset===p?'bg-sky-500 text-slate-950 font-bold':'bg-slate-800 text-slate-400'}">${p}分</button>`).join('')}
+                </div>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between mb-3">
+                <span id="t-disp" class="text-3xl font-mono font-bold">${mm}:${ss}</span>
+                <button onclick="toggleTimer()" class="px-4 py-2 rounded-xl font-bold text-xs ${S.running?'bg-rose-500 text-white':'bg-sky-500 text-slate-950'}">${S.running?'一時停止':'集中開始'}</button>
+              </div>
+              <div class="text-xs font-bold text-purple-400 mb-2">📈 毎日の習慣</div>
+              <div class="space-y-2">
+                ${S.habits.map(h => {
+                  const done = h.dates.includes(today);
+                  return `
+                    <button onclick="toggleHabit('${h.id}')" class="w-full p-2.5 rounded-xl border flex items-center justify-between ${done?'bg-purple-500/15 border-purple-500/40':'bg-slate-950 border-slate-800'}">
+                      <span class="text-sm ${done?'text-white font-bold':'text-slate-300'}">${done?'✓ ':''}${esc(h.name)}</span>
+                      <span class="text-xs font-bold text-amber-400">🔥 ${h.streak}日</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          ` : ''}
+        </main>
+      `;
+    }
+
+    render();
+  </script>
+</body>
+</html>
