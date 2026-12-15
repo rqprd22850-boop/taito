@@ -1,0 +1,1088 @@
+```react
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  CheckCircle2,
+  Circle,
+  Plus,
+  Trash2,
+  Bell,
+  BellRing,
+  Clock,
+  Zap,
+  FileText,
+  ArrowUpRight,
+  Play,
+  Pause,
+  RotateCcw,
+  Copy,
+  Check,
+  Flame,
+  Target,
+  Sparkles,
+  AlertCircle,
+  BookOpen,
+  Building2,
+  Briefcase
+} from 'lucide-react';
+
+// --- 初期サンプルデータ（初回起動時のみセット） ---
+const INITIAL_TASKS = [
+  {
+    id: 'task-1',
+    title: 'ホットペッパーの新規クーポン文面を科学的アプローチ版に差し替える',
+    category: 'clinic',
+    reminderTime: '',
+    notified: false,
+    completed: false,
+    createdAt: new Date().toISOString()
+  },
+  {
+    id: 'task-2',
+    title: '既存客2人にGoogle口コミをお願いする（＋新コースのテスト説明）',
+    category: 'clinic',
+    reminderTime: '',
+    notified: false,
+    completed: false,
+    createdAt: new Date().toISOString()
+  },
+  {
+    id: 'task-3',
+    title: '経営・マーケティングのインプット勉強（30分）',
+    category: 'study',
+    reminderTime: '',
+    notified: false,
+    completed: false,
+    createdAt: new Date().toISOString()
+  }
+];
+
+const INITIAL_HABITS = [
+  { id: 'habit-1', name: '勉強・インプット（30分以上）', streak: 1, completedDates: [] },
+  { id: 'habit-2', name: '新コース提案・集客アクション', streak: 1, completedDates: [] },
+  { id: 'habit-3', name: '筋トレ・コンディション調整', streak: 1, completedDates: [] }
+];
+
+const CATEGORIES = {
+  clinic: {
+    label: '整骨院・集客',
+    badgeBg: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    icon: Building2
+  },
+  study: {
+    label: '勉強・自己投資',
+    badgeBg: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
+    icon: BookOpen
+  },
+  business: {
+    label: '新規事業・仕組み化',
+    badgeBg: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+    icon: Briefcase
+  }
+};
+
+// 今日の日付文字列 (YYYY-MM-DD) を取得
+const getTodayKey = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+// 通知用の電子音をWeb Audio APIで鳴らす（外部ファイル不要）
+const playAlertSound = () => {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.setValueAtTime(1108.73, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.45);
+  } catch (e) {
+    console.warn('Audio play blocked:', e);
+  }
+};
+
+export default function App() {
+  const todayKey = getTodayKey();
+
+  // --- State管理（localStorage自動同期） ---
+  const [tasks, setTasks] = useState(() => {
+    try {
+      const saved = localStorage.getItem('taito_cockpit_tasks_v1');
+      return saved ? JSON.parse(saved) : INITIAL_TASKS;
+    } catch {
+      return INITIAL_TASKS;
+    }
+  });
+
+  const [memos, setMemos] = useState(() => {
+    try {
+      const saved = localStorage.getItem('taito_cockpit_memos_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [habits, setHabits] = useState(() => {
+    try {
+      const saved = localStorage.getItem('taito_cockpit_habits_v1');
+      return saved ? JSON.parse(saved) : INITIAL_HABITS;
+    } catch {
+      return INITIAL_HABITS;
+    }
+  });
+
+  const [studyMinutesByDate, setStudyMinutesByDate] = useState(() => {
+    try {
+      const saved = localStorage.getItem('taito_cockpit_study_v1');
+      return saved ? JSON.parse(saved) : { [todayKey]: 0 };
+    } catch {
+      return { [todayKey]: 0 };
+    }
+  });
+
+  // 入力フォーム用State
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newTaskCategory, setNewTaskCategory] = useState('clinic');
+  const [newTaskTime, setNewTaskTime] = useState('');
+  const [newMemoText, setNewMemoText] = useState('');
+  const [newHabitName, setNewHabitName] = useState('');
+  const [showAddHabit, setShowAddHabit] = useState(false);
+
+  // モバイル表示用タブ ('all' | 'tasks' | 'memo' | 'growth')
+  const [activeTab, setActiveTab] = useState('all');
+
+  // 通知バナー & ブラウザ通知権限
+  const [notificationPermission, setNotificationPermission] = useState(
+    typeof Notification !== 'undefined' ? Notification.permission : 'default'
+  );
+  const [activeBanner, setActiveBanner] = useState(null);
+  const [copiedReport, setCopiedReport] = useState(false);
+  const [copiedMemoId, setCopiedMemoId] = useState(null);
+
+  // 集中タイマー（ポモドーロ）State
+  const [timerPreset, setTimerPreset] = useState(25);
+  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+  const [isRunning, setIsRunning] = useState(false);
+  const timerRef = useRef(null);
+
+  // --- localStorage 永続化 ---
+  useEffect(() => {
+    try {
+      localStorage.setItem('taito_cockpit_tasks_v1', JSON.stringify(tasks));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [tasks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('taito_cockpit_memos_v1', JSON.stringify(memos));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [memos]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('taito_cockpit_habits_v1', JSON.stringify(habits));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [habits]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('taito_cockpit_study_v1', JSON.stringify(studyMinutesByDate));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [studyMinutesByDate]);
+
+  // --- タスク時刻リマインダー監視（10秒ごと） ---
+  useEffect(() => {
+    const checkReminders = () => {
+      const now = new Date();
+      const currentHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+
+      let triggeredTask = null;
+
+      setTasks((prev) =>
+        prev.map((task) => {
+          if (
+            !task.completed &&
+            task.reminderTime &&
+            task.reminderTime === currentHHMM &&
+            !task.notified
+          ) {
+            triggeredTask = task;
+            return { ...task, notified: true };
+          }
+          return task;
+        })
+      );
+
+      if (triggeredTask) {
+        playAlertSound();
+        setActiveBanner({
+          title: 'リマインダー時刻だ、タイト！',
+          message: triggeredTask.title
+        });
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification('【タイト専用コックピット】タスク時刻', {
+            body: triggeredTask.title
+          });
+        }
+      }
+    };
+
+    const interval = setInterval(checkReminders, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // --- 集中タイマー動作ロジック ---
+  useEffect(() => {
+    if (!isRunning) {
+      if (timerRef.current) clearInterval(timerRef.current);
+      return;
+    }
+
+    timerRef.current = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(timerRef.current);
+          setIsRunning(false);
+          playAlertSound();
+          // 完了した分数を今日の記録へ自動加算
+          setStudyMinutesByDate((old) => ({
+            ...old,
+            [todayKey]: (old[todayKey] || 0) + timerPreset
+          }));
+          setActiveBanner({
+            title: `集中セッション完了（+${timerPreset}分記録）！`,
+            message: 'ナイス集中！脳を少し休めて次のアクションへ進もう。'
+          });
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification('集中タイマー完了！', {
+              body: `${timerPreset}分の集中記録を自動保存しました！`
+            });
+          }
+          return timerPreset * 60;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [isRunning, timerPreset, todayKey]);
+
+  // ブラウザ通知許可リクエスト
+  const requestNotification = async () => {
+    if (typeof Notification === 'undefined') {
+      setActiveBanner({
+        title: 'ブラウザ通知非対応',
+        message: 'このブラウザでは画面内アラート音とバナー通知が作動します。'
+      });
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setNotificationPermission(perm);
+    if (perm === 'granted') {
+      playAlertSound();
+      setActiveBanner({
+        title: '通知ON完了！',
+        message: '指定時刻になると通知とアラート音でお知らせするぞ。'
+      });
+    }
+  };
+
+  // --- タスク操作 ---
+  const handleAddTask = (e) => {
+    e.preventDefault();
+    const trimmed = newTaskTitle.trim();
+    if (!trimmed) return;
+
+    const newItem = {
+      id: `task-${Date.now()}`,
+      title: trimmed,
+      category: newTaskCategory,
+      reminderTime: newTaskTime,
+      notified: false,
+      completed: false,
+      createdAt: new Date().toISOString()
+    };
+
+    setTasks((prev) => [newItem, ...prev]);
+    setNewTaskTitle('');
+    setNewTaskTime('');
+  };
+
+  const toggleTask = (id) => {
+    setTasks((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t))
+    );
+  };
+
+  const deleteTask = (id) => {
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  // --- 3秒クイックメモ操作 ---
+  const handleAddMemo = (e) => {
+    e.preventDefault();
+    const trimmed = newMemoText.trim();
+    if (!trimmed) return;
+
+    const now = new Date();
+    const timeStr = `${now.getMonth() + 1}/${now.getDate()} ${String(
+      now.getHours()
+    ).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+    const newMemo = {
+      id: `memo-${Date.now()}`,
+      text: trimmed,
+      timestamp: timeStr
+    };
+
+    setMemos((prev) => [newMemo, ...prev]);
+    setNewMemoText('');
+  };
+
+  const promoteMemoToTask = (memo) => {
+    const newItem = {
+      id: `task-${Date.now()}`,
+      title: memo.text,
+      category: 'business',
+      reminderTime: '',
+      notified: false,
+      completed: false,
+      createdAt: new Date().toISOString()
+    };
+    setTasks((prev) => [newItem, ...prev]);
+    setMemos((prev) => prev.filter((m) => m.id !== memo.id));
+    setActiveBanner({
+      title: 'タスクへ昇格完了！',
+      message: `「${memo.text}」を今日の最重要タスクに追加したぞ。`
+    });
+  };
+
+  const copyMemoText = (memo) => {
+    navigator.clipboard.writeText(memo.text);
+    setCopiedMemoId(memo.id);
+    setTimeout(() => setCopiedMemoId(null), 1500);
+  };
+
+  const deleteMemo = (id) => {
+    setMemos((prev) => prev.filter((m) => m.id !== id));
+  };
+
+  // --- 習慣・成長トラッカー操作 ---
+  const toggleHabitToday = (id) => {
+    setHabits((prev) =>
+      prev.map((h) => {
+        const isDone = h.completedDates.includes(todayKey);
+        const updatedDates = isDone
+          ? h.completedDates.filter((d) => d !== todayKey)
+          : [...h.completedDates, todayKey];
+        const newStreak = isDone ? Math.max(0, h.streak - 1) : h.streak + 1;
+        return {
+          ...h,
+          completedDates: updatedDates,
+          streak: newStreak
+        };
+      })
+    );
+  };
+
+  const handleAddHabit = (e) => {
+    e.preventDefault();
+    const trimmed = newHabitName.trim();
+    if (!trimmed) return;
+    setHabits((prev) => [
+      ...prev,
+      { id: `habit-${Date.now()}`, name: trimmed, streak: 0, completedDates: [] }
+    ]);
+    setNewHabitName('');
+    setShowAddHabit(false);
+  };
+
+  const deleteHabit = (id) => {
+    setHabits((prev) => prev.filter((h) => h.id !== id));
+  };
+
+  const addQuickStudyMinutes = (mins) => {
+    setStudyMinutesByDate((prev) => ({
+      ...prev,
+      [todayKey]: Math.max(0, (prev[todayKey] || 0) + mins)
+    }));
+  };
+
+  // --- 集計・進捗計算 ---
+  const completedTasksCount = tasks.filter((t) => t.completed).length;
+  const totalTasksCount = tasks.length;
+  const taskProgress =
+    totalTasksCount === 0 ? 0 : Math.round((completedTasksCount / totalTasksCount) * 100);
+  const activeIncompleteCount = totalTasksCount - completedTasksCount;
+
+  const todayStudyMinutes = studyMinutesByDate[todayKey] || 0;
+  const completedHabitsToday = habits.filter((h) =>
+    h.completedDates.includes(todayKey)
+  ).length;
+
+  // --- ジェイス分析用レポートのワンクリックコピー ---
+  const handleCopyReportForJace = () => {
+    const completedList = tasks
+      .filter((t) => t.completed)
+      .map((t) => `・[完了] ${t.title}（${CATEGORIES[t.category]?.label}）`)
+      .join('\n');
+    const pendingList = tasks
+      .filter((t) => !t.completed)
+      .map((t) => `・[未完了] ${t.title}（${CATEGORIES[t.category]?.label}）`)
+      .join('\n');
+    const habitList = habits
+      .map(
+        (h) =>
+          `・${h.completedDates.includes(todayKey) ? '○' : '×'} ${h.name}（連続${
+            h.streak
+          }日）`
+      )
+      .join('\n');
+    const memoList =
+      memos.length > 0
+        ? memos.slice(0, 5).map((m) => `・${m.text}`).join('\n')
+        : '・なし';
+
+    const reportText = `ジェイス！今日の活動レポートだ。俺の行動パターンと改善点を分析してくれ！
+【日付】${todayKey}
+【タスク達成率】${completedTasksCount}/${totalTasksCount}件（${taskProgress}%）
+【今日の勉強・集中時間】${todayStudyMinutes}分
+
+▼完了したタスク
+${completedList || '・まだなし'}
+
+▼残っているタスク
+${pendingList || '・すべて完了！'}
+
+▼習慣・成長アクション
+${habitList}
+
+▼3秒メモ（思考ログ）
+${memoList}`;
+
+    navigator.clipboard.writeText(reportText);
+    setCopiedReport(true);
+    setActiveBanner({
+      title: 'ジェイス分析用レポートをコピーしたぞ！',
+      message: 'そのままチャット欄に貼り付けて送信すれば、俺が即座に分析するぜ！'
+    });
+    setTimeout(() => setCopiedReport(false), 3000);
+  };
+
+  // タイマー時間表示フォーマット
+  const formatTime = (secs) => {
+    const m = String(Math.floor(secs / 60)).padStart(2, '0');
+    const s = String(secs % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-emerald-500/30">
+      {/* 画面上部アラートバナー（通知・操作フィードバック） */}
+      {activeBanner && (
+        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:w-96 z-50 bg-slate-900 border border-emerald-500/60 shadow-2xl shadow-emerald-950/50 rounded-xl p-4 flex items-start gap-3 animate-fade-in">
+          <div className="p-2 rounded-lg bg-emerald-500/20 text-emerald-400 shrink-0">
+            <BellRing className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-bold text-emerald-300">{activeBanner.title}</p>
+            <p className="text-xs text-slate-300 mt-1 break-words">{activeBanner.message}</p>
+          </div>
+          <button
+            onClick={() => setActiveBanner(null)}
+            className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded bg-slate-800"
+          >
+            閉じる
+          </button>
+        </div>
+      )}
+
+      {/* ヘッダー：経営者コックピットバー */}
+      <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-950/50">
+              <Zap className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
+                  TAITO COCKPIT
+                </h1>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  3年で年商1億モード
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 hidden sm:block">
+                毎日のルーティンは管理しない。「未来を変える最重要1〜3個」だけに集中する。
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* 通知許可ボタン */}
+            <button
+              onClick={requestNotification}
+              title="ブラウザ通知を有効にする"
+              className={`p-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
+                notificationPermission === 'granted'
+                  ? 'bg-slate-900 border-slate-800 text-emerald-400'
+                  : 'bg-amber-500/10 border-amber-500/40 text-amber-300 hover:bg-amber-500/20'
+              }`}
+            >
+              <Bell className="w-4 h-4" />
+              <span className="hidden md:inline">
+                {notificationPermission === 'granted' ? '通知ON' : '通知を許可'}
+              </span>
+            </button>
+
+            {/* ジェイス分析用ワンクリックレポート出力 */}
+            <button
+              onClick={handleCopyReportForJace}
+              className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-bold shadow-lg shadow-emerald-950/60 flex items-center gap-2 transition active:scale-95"
+            >
+              {copiedReport ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>コピー完了！</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  <span>ジェイス分析用レポート出力</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* モバイル用クイックタブ切り替え */}
+        <div className="flex lg:hidden border-t border-slate-800/80 px-2 py-1.5 gap-1 bg-slate-900/60">
+          {[
+            { id: 'all', label: '全表示' },
+            { id: 'tasks', label: `タスク (${activeIncompleteCount})` },
+            { id: 'memo', label: `3秒メモ (${memos.length})` },
+            { id: 'growth', label: `成長・勉強 (${todayStudyMinutes}分)` }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex-1 py-2 rounded-lg text-xs font-bold transition ${
+                activeTab === tab.id
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* メインコンテンツ：3カラムコックピット */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+        {/* サマリーKPIバー */}
+        <div className="grid grid-cols-3 gap-3 sm:gap-4 mb-6">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 sm:p-4">
+            <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
+              <span>今日の最重要タスク</span>
+              <Target className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-xl sm:text-2xl font-extrabold text-white">
+                {completedTasksCount}
+                <span className="text-sm font-normal text-slate-400">/{totalTasksCount}</span>
+              </span>
+              <span className="text-xs font-bold text-emerald-400">{taskProgress}%</span>
+            </div>
+            <div className="w-full h-1.5 bg-slate-800 rounded-full mt-2 overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${taskProgress}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 sm:p-4">
+            <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
+              <span>今日の勉強・集中</span>
+              <Clock className="w-4 h-4 text-sky-400" />
+            </div>
+            <div className="flex items-baseline gap-1">
+              <span className="text-xl sm:text-2xl font-extrabold text-white">
+                {todayStudyMinutes}
+              </span>
+              <span className="text-xs text-slate-400">分</span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-2 truncate">
+              1日30分で年間182時間の差
+            </p>
+          </div>
+
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 sm:p-4">
+            <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
+              <span>習慣アクション</span>
+              <Flame className="w-4 h-4 text-amber-400" />
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-xl sm:text-2xl font-extrabold text-white">
+                {completedHabitsToday}
+                <span className="text-sm font-normal text-slate-400">/{habits.length}</span>
+              </span>
+              <span className="text-xs text-amber-400 font-semibold">達成</span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-2 truncate">
+              仕組み化が迷いを消す
+            </p>
+          </div>
+        </div>
+
+        {/* 3カラムグリッド */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* ① 左カラム：今日の最重要タスク（5カラム分） */}
+          <section
+            className={`lg:col-span-5 bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col ${
+              activeTab !== 'all' && activeTab !== 'tasks' ? 'hidden lg:flex' : 'flex'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                <h2 className="text-base font-bold text-white">今日の最重要タスク</h2>
+              </div>
+              <span
+                className={`text-xs font-bold px-2.5 py-1 rounded-full border ${
+                  activeIncompleteCount <= 3
+                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                }`}
+              >
+                {activeIncompleteCount <= 3
+                  ? '推奨3個以内（集中最適）'
+                  : `残り${activeIncompleteCount}個（絞り込み推奨）`}
+              </span>
+            </div>
+
+            {activeIncompleteCount > 4 && (
+              <div className="mb-3 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-200">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  タスクが多すぎると視野狭窄になりやすいぞ！今日絶対にやる3つ以外はメモへ逃がそう。
+                </span>
+              </div>
+            )}
+
+            {/* タスク追加フォーム */}
+            <form onSubmit={handleAddTask} className="mb-4 space-y-2">
+              <input
+                type="text"
+                value={newTaskTitle}
+                onChange={(e) => setNewTaskTitle(e.target.value)}
+                placeholder="今日、未来を変えるアクションを入力..."
+                className="w-full bg-slate-950 border border-slate-700/80 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={newTaskCategory}
+                  onChange={(e) => setNewTaskCategory(e.target.value)}
+                  className="bg-slate-950 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none focus:border-emerald-500"
+                >
+                  <option value="clinic">整骨院・集客</option>
+                  <option value="study">勉強・自己投資</option>
+                  <option value="business">新規事業・仕組み化</option>
+                </select>
+
+                <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-700/80 rounded-xl px-2.5 py-1.5">
+                  <Bell className="w-3.5 h-3.5 text-slate-400" />
+                  <input
+                    type="time"
+                    value={newTaskTime}
+                    onChange={(e) => setNewTaskTime(e.target.value)}
+                    title="通知リマインダー時刻（任意）"
+                    className="bg-transparent text-xs text-slate-200 outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="ml-auto px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 transition active:scale-95"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>追加</span>
+                </button>
+              </div>
+            </form>
+
+            {/* タスク一覧 */}
+            <div className="space-y-2.5 flex-1 overflow-y-auto max-h-[440px] pr-1">
+              {tasks.length === 0 ? (
+                <div className="text-center py-10 text-slate-500 text-sm">
+                  今日のタスクは空だ。最重要アクションを1〜3個セットしよう！
+                </div>
+              ) : (
+                tasks.map((task) => {
+                  const cat = CATEGORIES[task.category] || CATEGORIES.clinic;
+                  const CatIcon = cat.icon;
+                  return (
+                    <div
+                      key={task.id}
+                      className={`group p-3.5 rounded-xl border transition-all flex items-start gap-3 ${
+                        task.completed
+                          ? 'bg-slate-950/50 border-slate-800/60 opacity-60'
+                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <button
+                        onClick={() => toggleTask(task.id)}
+                        className="mt-0.5 text-slate-400 hover:text-emerald-400 transition shrink-0"
+                      >
+                        {task.completed ? (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                        ) : (
+                          <Circle className="w-5 h-5" />
+                        )}
+                      </button>
+
+                      <div className="flex-1 min-w-0">
+                        <p
+                          className={`text-sm font-medium break-words leading-snug ${
+                            task.completed ? 'line-through text-slate-500' : 'text-slate-100'
+                          }`}
+                        >
+                          {task.title}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 mt-2">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border ${cat.badgeBg}`}
+                          >
+                            <CatIcon className="w-3 h-3" />
+                            {cat.label}
+                          </span>
+                          {task.reminderTime && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-md">
+                              <Bell className="w-3 h-3" />
+                              {task.reminderTime}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={() => deleteTask(task.id)}
+                        className="text-slate-600 hover:text-rose-400 p-1 rounded transition"
+                        title="削除"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+
+          {/* ② 中央カラム：3秒クイックメモ（脳内メモリ解放ボックス）（3カラム分） */}
+          <section
+            className={`lg:col-span-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col ${
+              activeTab !== 'all' && activeTab !== 'memo' ? 'hidden lg:flex' : 'flex'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <FileText className="w-5 h-5 text-sky-400" />
+                <h2 className="text-base font-bold text-white">3秒クイックメモ</h2>
+              </div>
+              <span className="text-xs text-slate-400">{memos.length}件</span>
+            </div>
+
+            <p className="text-xs text-slate-400 mb-3">
+              思いついたアイデアや気づきはここに放り込み、脳を空っぽにする。
+            </p>
+
+            {/* 3秒メモ入力 */}
+            <form onSubmit={handleAddMemo} className="mb-4">
+              <textarea
+                rows={3}
+                value={newMemoText}
+                onChange={(e) => setNewMemoText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    handleAddMemo(e);
+                  }
+                }}
+                placeholder="例：患者さんの〇〇さんの声、米事業のアイデア、勉強の気づき..."
+                className="w-full bg-slate-950 border border-slate-700/80 focus:border-sky-500 rounded-xl p-3 text-sm text-white placeholder-slate-500 outline-none resize-none transition"
+              />
+              <button
+                type="submit"
+                className="w-full mt-2 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95"
+              >
+                <Plus className="w-4 h-4" />
+                <span>3秒メモ保存（Ctrl+Enter）</span>
+              </button>
+            </form>
+
+            {/* メモ一覧 */}
+            <div className="space-y-2.5 flex-1 overflow-y-auto max-h-[380px] pr-1">
+              {memos.length === 0 ? (
+                <div className="text-center py-8 text-slate-600 text-xs">
+                  メモはまだない。頭の中の雑念は全部ここに書き出そう。
+                </div>
+              ) : (
+                memos.map((memo) => (
+                  <div
+                    key={memo.id}
+                    className="p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition"
+                  >
+                    <p className="text-xs sm:text-sm text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
+                      {memo.text}
+                    </p>
+                    <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-800/80">
+                      <span className="text-[10px] text-slate-500">{memo.timestamp}</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => promoteMemoToTask(memo)}
+                          title="今日のタスクへ昇格させる"
+                          className="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-[11px] font-bold flex items-center gap-0.5 transition"
+                        >
+                          <ArrowUpRight className="w-3 h-3" />
+                          <span>タスク化</span>
+                        </button>
+                        <button
+                          onClick={() => copyMemoText(memo)}
+                          title="コピー"
+                          className="p-1.5 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                        >
+                          {copiedMemoId === memo.id ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => deleteMemo(memo.id)}
+                          title="削除"
+                          className="p-1.5 rounded text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          {/* ③ 右カラム：勉強・事業アクションの積み上げ記録（4カラム分） */}
+          <section
+            className={`lg:col-span-4 bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col gap-5 ${
+              activeTab !== 'all' && activeTab !== 'growth' ? 'hidden lg:flex' : 'flex'
+            }`}
+          >
+            {/* 集中タイマー＆勉強時間記録 */}
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-sky-400" />
+                  <h2 className="text-sm font-bold text-white">集中タイマー＆学習記録</h2>
+                </div>
+                <span className="text-xs font-bold text-sky-400">
+                  本日計 {todayStudyMinutes}分
+                </span>
+              </div>
+
+              {/* タイマー表示 */}
+              <div className="text-center my-3">
+                <div className="text-4xl font-mono font-extrabold tracking-wider text-white">
+                  {formatTime(secondsLeft)}
+                </div>
+                <div className="flex justify-center gap-1.5 mt-2">
+                  {[15, 25, 45].map((mins) => (
+                    <button
+                      key={mins}
+                      onClick={() => {
+                        setIsRunning(false);
+                        setTimerPreset(mins);
+                        setSecondsLeft(mins * 60);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                        timerPreset === mins
+                          ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                          : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {mins}分
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* タイマー操作ボタン */}
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setIsRunning(!isRunning)}
+                  className={`flex-1 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                    isRunning
+                      ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                      : 'bg-sky-600 hover:bg-sky-500 text-white'
+                  }`}
+                >
+                  {isRunning ? (
+                    <>
+                      <Pause className="w-4 h-4" />
+                      <span>一時停止</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-4 h-4" />
+                      <span>集中スタート</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    setIsRunning(false);
+                    setSecondsLeft(timerPreset * 60);
+                  }}
+                  title="リセット"
+                  className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white transition"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* クイック手動加算ボタン */}
+              <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-1.5">
+                <span className="text-[11px] text-slate-400">手動記録：</span>
+                <div className="flex gap-1.5">
+                  {[15, 30, 60].map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => addQuickStudyMinutes(m)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs text-slate-200 font-medium transition"
+                    >
+                      +{m}分
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 習慣＆成長アクション（○×トラッカー） */}
+            <div className="flex-1 flex flex-col">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Flame className="w-5 h-5 text-amber-400" />
+                  <h2 className="text-base font-bold text-white">成長アクション（○×記録）</h2>
+                </div>
+                <button
+                  onClick={() => setShowAddHabit(!showAddHabit)}
+                  className="text-xs text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>項目追加</span>
+                </button>
+              </div>
+
+              {showAddHabit && (
+                <form onSubmit={handleAddHabit} className="mb-3 flex gap-2">
+                  <input
+                    type="text"
+                    value={newHabitName}
+                    onChange={(e) => setNewHabitName(e.target.value)}
+                    placeholder="新しい成長習慣を入力..."
+                    className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                  >
+                    追加
+                  </button>
+                </form>
+              )}
+
+              <div className="space-y-2.5">
+                {habits.map((habit) => {
+                  const doneToday = habit.completedDates.includes(todayKey);
+                  return (
+                    <div
+                      key={habit.id}
+                      onClick={() => toggleHabitToday(habit.id)}
+                      className={`cursor-pointer p-3.5 rounded-xl border transition-all flex items-center justify-between gap-3 ${
+                        doneToday
+                          ? 'bg-amber-500/10 border-amber-500/40'
+                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center font-extrabold text-sm shrink-0 transition ${
+                            doneToday
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'bg-slate-900 text-slate-500 border border-slate-700'
+                          }`}
+                        >
+                          {doneToday ? '○' : '×'}
+                        </div>
+                        <div className="min-w-0">
+                          <p
+                            className={`text-xs sm:text-sm font-semibold truncate ${
+                              doneToday ? 'text-amber-200' : 'text-slate-200'
+                            }`}
+                          >
+                            {habit.name}
+                          </p>
+                          <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
+                            <Flame className="w-3 h-3 text-amber-400" />
+                            <span>連続 {habit.streak} 日達成中</span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteHabit(habit.id);
+                        }}
+                        className="text-slate-600 hover:text-rose-400 p-1 rounded"
+                        title="項目を削除"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
+```
