@@ -26,6 +26,8 @@
       overscroll-behavior-y: none;
     }
     input, select, textarea { font-size: 16px !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100">
@@ -49,12 +51,24 @@
       { id: 'h3', name: '筋トレ・調整', streak: 1, dates: [] }
     ];
 
+    const defaultLog = () => ({
+      sleepHours: 6.5,
+      sleepCond: '◎',
+      meals: { breakfast: false, lunch: false, dinner: false, protein: false },
+      mealNote: '',
+      workMin: 0,
+      studyMin: 0,
+      exerciseMin: 0,
+      playMin: 0
+    });
+
     let S = {
       tab: 'all',
       tasks: JSON.parse(localStorage.getItem('taito_tasks') || 'null') || INIT_TASKS,
       memos: JSON.parse(localStorage.getItem('taito_memos') || '[]'),
       habits: JSON.parse(localStorage.getItem('taito_habits') || 'null') || INIT_HABITS,
       study: JSON.parse(localStorage.getItem('taito_study') || '{}'),
+      logs: JSON.parse(localStorage.getItem('taito_logs') || '{}'),
       sec: 25 * 60,
       preset: 25,
       running: false,
@@ -63,11 +77,21 @@
 
     let timerId = null;
 
+    const getTodayLog = () => {
+      const today = getToday();
+      if (!S.logs[today]) {
+        S.logs[today] = defaultLog();
+        if (S.study[today]) S.logs[today].studyMin = S.study[today];
+      }
+      return S.logs[today];
+    };
+
     const save = () => {
       localStorage.setItem('taito_tasks', JSON.stringify(S.tasks));
       localStorage.setItem('taito_memos', JSON.stringify(S.memos));
       localStorage.setItem('taito_habits', JSON.stringify(S.habits));
       localStorage.setItem('taito_study', JSON.stringify(S.study));
+      localStorage.setItem('taito_logs', JSON.stringify(S.logs));
     };
 
     const notify = (m) => {
@@ -78,8 +102,16 @@
 
     const esc = (v) => String(v).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
+    const fmtMin = (m) => {
+      if (m < 60) return `${m}分`;
+      const h = Math.floor(m / 60);
+      const r = m % 60;
+      return r === 0 ? `${h}時間` : `${h}時間${r}分`;
+    };
+
     window.setTab = (t) => { S.tab = t; render(); };
 
+    // --- タスク操作 ---
     window.addTask = (e) => {
       e.preventDefault();
       const inp = document.getElementById('t-inp');
@@ -103,6 +135,7 @@
       render();
     };
 
+    // --- メモ操作 ---
     window.addMemo = (e) => {
       e.preventDefault();
       const inp = document.getElementById('m-inp');
@@ -130,6 +163,7 @@
       render();
     };
 
+    // --- 習慣・集中タイマー ---
     window.toggleHabit = (id) => {
       const today = getToday();
       S.habits = S.habits.map(h => {
@@ -147,7 +181,9 @@
 
     window.addStudy = (min) => {
       const today = getToday();
-      S.study[today] = (S.study[today] || 0) + min;
+      const log = getTodayLog();
+      S.study[today] = Math.max(0, (S.study[today] || 0) + min);
+      log.studyMin = Math.max(0, log.studyMin + min);
       save();
       render();
     };
@@ -174,7 +210,9 @@
             S.running = false;
             S.sec = S.preset * 60;
             const today = getToday();
+            const log = getTodayLog();
             S.study[today] = (S.study[today] || 0) + S.preset;
+            log.studyMin += S.preset;
             save();
             notify(`集中完了（+${S.preset}分）！`);
           } else {
@@ -190,37 +228,102 @@
       }
     };
 
+    // --- 生活ログ操作 ---
+    window.adjSleep = (delta) => {
+      const log = getTodayLog();
+      log.sleepHours = Math.max(0, Math.min(24, Math.round((log.sleepHours + delta) * 10) / 10));
+      save();
+      render();
+    };
+
+    window.setSleepCond = (cond) => {
+      const log = getTodayLog();
+      log.sleepCond = cond;
+      save();
+      render();
+    };
+
+    window.toggleMeal = (key) => {
+      const log = getTodayLog();
+      log.meals[key] = !log.meals[key];
+      save();
+      render();
+    };
+
+    window.saveMealNote = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('meal-note-inp');
+      const log = getTodayLog();
+      log.mealNote = inp.value.trim();
+      save();
+      notify('食事メモを保存したぞ！');
+    };
+
+    window.adjActivity = (key, delta) => {
+      const today = getToday();
+      const log = getTodayLog();
+      log[key] = Math.max(0, (log[key] || 0) + delta);
+      if (key === 'studyMin') {
+        S.study[today] = log.studyMin;
+      }
+      save();
+      render();
+    };
+
+    // --- 分析レポート出力 ---
     window.copyReport = () => {
       const today = getToday();
+      const log = getTodayLog();
       const done = S.tasks.filter(t => t.done).map(t => `・[完了] ${t.title}`).join('\n') || '・なし';
       const todo = S.tasks.filter(t => !t.done).map(t => `・[未完了] ${t.title}`).join('\n') || '・なし';
-      const mins = S.study[today] || 0;
       const habs = S.habits.map(h => `・${h.name}：${h.dates.includes(today)?'達成':'未'}（${h.streak}日）`).join('\n');
-      const txt = `【TAITO COCKPIT レポート：${today}】\n■完了\n${done}\n■未完了\n${todo}\n■勉強・集中：${mins}分\n■習慣\n${habs}\n\nジェイス、今日の行動効率を分析してくれ！`;
+      const mealLabels = [
+        log.meals.breakfast ? '朝○' : '朝×',
+        log.meals.lunch ? '昼○' : '昼×',
+        log.meals.dinner ? '夜○' : '夜×',
+        log.meals.protein ? 'プロテイン/間食○' : ''
+      ].filter(Boolean).join(' / ');
+
+      const txt = [
+        `【TAITO COCKPIT レポート：${today}】`,
+        `■完了タスク\n${done}`,
+        `■未完了タスク\n${todo}`,
+        `■生活ログ（時間＆体調バランス）`,
+        `・睡眠：${log.sleepHours}時間（体調：${log.sleepCond}）`,
+        `・食事：${mealLabels}${log.mealNote ? `（メモ：${log.mealNote}）` : ''}`,
+        `・仕事：${fmtMin(log.workMin)} / 勉強：${fmtMin(log.studyMin)} / 運動：${fmtMin(log.exerciseMin)} / 遊び：${fmtMin(log.playMin)}`,
+        `■習慣トラッカー\n${habs}`,
+        `\nジェイス、今日の行動効率と生活バランス（仕事・勉強・運動・遊び・睡眠）を分析してくれ！`
+      ].join('\n');
+
       navigator.clipboard.writeText(txt);
-      notify('ジェイス分析用レポートをコピーしたぞ！');
+      notify('生活ログ込みの分析レポートをコピーしたぞ！');
     };
 
     function render() {
       const today = getToday();
+      const log = getTodayLog();
       const doneCnt = S.tasks.filter(t => t.done).length;
       const totCnt = S.tasks.length;
       const rate = totCnt ? Math.round((doneCnt / totCnt) * 100) : 0;
-      const mins = S.study[today] || 0;
       const mm = String(Math.floor(S.sec / 60)).padStart(2, '0');
       const ss = String(S.sec % 60).padStart(2, '0');
+
+      const totalAct = log.workMin + log.studyMin + log.exerciseMin + log.playMin;
+      const pct = (v) => totalAct > 0 ? Math.round((v / totalAct) * 100) : 0;
 
       document.getElementById('app').innerHTML = `
         <header class="sticky top-0 z-20 bg-slate-950/95 border-b border-slate-800 px-4 py-3 flex items-center justify-between">
           <div>
-            <div class="font-bold text-sm text-amber-400">TAITO COCKPIT</div>
+            <div class="font-bold text-sm text-amber-400">TAITO COCKPIT <span class="text-[10px] text-slate-400 font-normal">v2.0</span></div>
             <div class="text-[11px] text-slate-400">${today}｜年商1億・業務簡素化</div>
           </div>
-          <button onclick="copyReport()" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-xs">📋 分析出力</button>
+          <button onclick="copyReport()" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-xs active:scale-95">📋 分析出力</button>
         </header>
 
         ${S.msg ? `<div class="mx-4 mt-3 p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold">${esc(S.msg)}</div>` : ''}
 
+        <!-- 上部サマリー -->
         <section class="px-4 pt-3 grid grid-cols-2 gap-2.5">
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
             <div class="text-[11px] text-slate-400">今日の最重要タスク</div>
@@ -230,21 +333,120 @@
             </div>
           </div>
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
-            <div class="text-[11px] text-slate-400">今日の勉強・集中</div>
+            <div class="text-[11px] text-slate-400">睡眠＆勉強</div>
             <div class="mt-1 flex items-center justify-between">
-              <span class="text-xl font-bold text-sky-400">${mins}分</span>
-              <button onclick="addStudy(15)" class="text-[11px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">+15分</button>
+              <span class="text-sm font-bold text-indigo-300">💤${log.sleepHours}h(${log.sleepCond})</span>
+              <span class="text-sm font-bold text-sky-400">📚${log.studyMin}m</span>
             </div>
           </div>
         </section>
 
-        <nav class="px-4 pt-3 flex gap-1.5">
-          ${[['all','すべて'],['tasks','タスク'],['memo','3秒メモ'],['growth','集中・習慣']].map(([k,l]) => `
-            <button onclick="setTab('${k}')" class="px-3 py-1.5 rounded-full text-xs ${S.tab===k ? 'bg-white text-slate-950 font-bold' : 'bg-slate-900 text-slate-400 border border-slate-800'}">${l}</button>
+        <!-- ナビタブ -->
+        <nav class="px-4 pt-3 flex gap-1.5 overflow-x-auto no-scrollbar">
+          ${[
+            ['all','すべて'],
+            ['life','生活ログ'],
+            ['tasks','タスク'],
+            ['memo','3秒メモ'],
+            ['growth','集中・習慣']
+          ].map(([k,l]) => `
+            <button onclick="setTab('${k}')" class="px-3 py-1.5 rounded-full text-xs whitespace-nowrap ${S.tab===k ? 'bg-white text-slate-950 font-bold' : 'bg-slate-900 text-slate-400 border border-slate-800'}">${l}</button>
           `).join('')}
         </nav>
 
         <main class="px-4 pt-3 space-y-4">
+          <!-- 生活ログセクション -->
+          ${(S.tab==='all' || S.tab==='life') ? `
+            <section class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-3.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-indigo-400">📊 1日の生活ログ（時間＆体調）</span>
+                <span class="text-[10px] text-slate-400">合計記録: ${fmtMin(totalAct)}</span>
+              </div>
+
+              <!-- 時間配分バランスバー -->
+              <div>
+                <div class="w-full h-2.5 bg-slate-950 rounded-full overflow-hidden flex border border-slate-800">
+                  ${totalAct > 0 ? `
+                    <div style="width:${pct(log.workMin)}%" class="bg-amber-400"></div>
+                    <div style="width:${pct(log.studyMin)}%" class="bg-sky-400"></div>
+                    <div style="width:${pct(log.exerciseMin)}%" class="bg-emerald-400"></div>
+                    <div style="width:${pct(log.playMin)}%" class="bg-pink-400"></div>
+                  ` : ''}
+                </div>
+                <div class="flex justify-between text-[10px] text-slate-400 mt-1">
+                  <span class="text-amber-400">■仕事 ${pct(log.workMin)}%</span>
+                  <span class="text-sky-400">■勉強 ${pct(log.studyMin)}%</span>
+                  <span class="text-emerald-400">■運動 ${pct(log.exerciseMin)}%</span>
+                  <span class="text-pink-400">■遊び ${pct(log.playMin)}%</span>
+                </div>
+              </div>
+
+              <!-- 活動時間ワンタップ記録 -->
+              <div class="grid grid-cols-2 gap-2">
+                ${[
+                  ['workMin', '💼 仕事', 'text-amber-400'],
+                  ['studyMin', '📚 勉強', 'text-sky-400'],
+                  ['exerciseMin', '💪 運動', 'text-emerald-400'],
+                  ['playMin', '🎮 遊び', 'text-pink-400']
+                ].map(([key, label, color]) => `
+                  <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs font-bold ${color}">${label}</span>
+                      <span class="text-xs font-bold text-white">${fmtMin(log[key])}</span>
+                    </div>
+                    <div class="flex gap-1 mt-2">
+                      <button onclick="adjActivity('${key}', 30)" class="flex-1 py-1 rounded bg-slate-800 text-[11px] font-bold text-slate-200 active:scale-95">+30m</button>
+                      <button onclick="adjActivity('${key}', 60)" class="flex-1 py-1 rounded bg-slate-800 text-[11px] font-bold text-slate-200 active:scale-95">+1h</button>
+                      <button onclick="adjActivity('${key}', -30)" class="px-2 py-1 rounded bg-slate-900 text-[10px] text-slate-500">-30</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+
+              <!-- 睡眠記録 -->
+              <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-[11px] text-slate-400">💤 睡眠時間</div>
+                  <div class="flex items-center gap-2 mt-1">
+                    <button onclick="adjSleep(-0.5)" class="w-6 h-6 rounded bg-slate-800 text-xs font-bold">-</button>
+                    <span class="text-sm font-bold text-indigo-300">${log.sleepHours}h</span>
+                    <button onclick="adjSleep(0.5)" class="w-6 h-6 rounded bg-slate-800 text-xs font-bold">+</button>
+                  </div>
+                </div>
+                <div>
+                  <div class="text-[11px] text-slate-400 text-right">体調・スッキリ度</div>
+                  <div class="flex gap-1 mt-1">
+                    ${['◎','○','△'].map(c => `
+                      <button onclick="setSleepCond('${c}')" class="px-2.5 py-1 rounded text-xs font-bold ${log.sleepCond===c ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-400'}">${c}</button>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+
+              <!-- 食事記録 -->
+              <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] text-slate-400">🍽 食事・栄養チェック</span>
+                  <div class="flex gap-1">
+                    ${[
+                      ['breakfast', '朝'],
+                      ['lunch', '昼'],
+                      ['dinner', '夜'],
+                      ['protein', '間食/P']
+                    ].map(([k, l]) => `
+                      <button onclick="toggleMeal('${k}')" class="px-2 py-0.5 rounded text-[11px] font-bold ${log.meals[k] ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'}">${log.meals[k] ? '✓' : ''}${l}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <form onsubmit="saveMealNote(event)" class="flex gap-1.5">
+                  <input id="meal-note-inp" type="text" value="${esc(log.mealNote)}" placeholder="食事メモ（例：鶏胸肉・プロテイン・外食など）" class="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-white" />
+                  <button type="submit" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 text-[11px] font-bold">保存</button>
+                </form>
+              </div>
+            </section>
+          ` : ''}
+
+          <!-- 最重要タスク -->
           ${(S.tab==='all' || S.tab==='tasks') ? `
             <section class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
               <div class="text-xs font-bold text-amber-400 mb-2">🎯 最重要タスク</div>
@@ -274,6 +476,7 @@
             </section>
           ` : ''}
 
+          <!-- 3秒メモ -->
           ${(S.tab==='all' || S.tab==='memo') ? `
             <section class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
               <div class="text-xs font-bold text-emerald-400 mb-2">⚡ 3秒クイックメモ</div>
@@ -298,6 +501,7 @@
             </section>
           ` : ''}
 
+          <!-- 集中タイマー＆習慣 -->
           ${(S.tab==='all' || S.tab==='growth') ? `
             <section class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
               <div class="flex items-center justify-between mb-2">
